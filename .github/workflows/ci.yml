@@ -15,8 +15,21 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test ./...
+      # Known vulnerabilities in the code paths actually called (Go module and standard library).
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t relai-team-server:ci .
+      # Fails on a CRITICAL vulnerability that has a fix; HIGH ones are listed. Trivy runs from its image
+      # pinned by digest (not the GitHub Action, whose tags were hijacked in 2026).
+      - name: Vulnerability scan of the image (Trivy)
+        env:
+          TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image -q \
+            --scanners vuln --ignore-unfixed --severity HIGH relai-team-server:ci
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image -q \
+            --scanners vuln --ignore-unfixed --severity CRITICAL --exit-code 1 relai-team-server:ci

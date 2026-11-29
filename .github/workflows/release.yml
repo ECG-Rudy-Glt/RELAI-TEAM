@@ -10,6 +10,7 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write   # keyless cosign signature of the image (GitHub OIDC identity)
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -93,7 +94,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - id: build
+        uses: docker/build-push-action@v6
         if: steps.v.outputs.release == 'true'
         with:
           context: .
@@ -102,3 +104,14 @@ jobs:
           tags: |
             ${{ steps.img.outputs.name }}:${{ steps.v.outputs.version }}
             ${{ steps.img.outputs.name }}:latest
+      # Keyless signature of the pushed digest, recorded in the public Rekor log. Verify with:
+      #   cosign verify ghcr.io/ecg-rudy-glt/relai-team:latest \
+      #     --certificate-identity-regexp '^https://github.com/ECG-Rudy-Glt/RELAI-TEAM/.github/workflows/release.yml@' \
+      #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      - uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003 # v4.1.1
+        if: steps.v.outputs.release == 'true'
+        with:
+          cosign-release: v3.1.4
+      - name: Sign the image
+        if: steps.v.outputs.release == 'true'
+        run: cosign sign --yes "${{ steps.img.outputs.name }}@${{ steps.build.outputs.digest }}"
